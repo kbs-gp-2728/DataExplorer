@@ -10,3 +10,50 @@ codificaciones = ["utf-8-sig", "cp1252", "latin-1"]
 separadores = [",", ";", "\t", "|"]
 # Líneas que se examinan para detectar el separador.
 lineas_muestra = 50
+
+
+[limpieza]
+# Textos que significan "no hay dato" (sin distinguir mayúsculas).
+nulos_texto = ["", "na", "n/a", "#n/a", "n.a.", "nan", "null", "none", "nil", "nat", "s/d", "s/n", "sin dato", "sin datos", "sin información", "no disponible", "no registra", "missing", "#ref!", "#div/0!", "#value!", "#¡valor!", "#name?", "#¿nombre?", "#num!", "#null!"]
+
+# Una columna se convierte a número o fecha si MÁS de esta proporción encaja.
+umbral_tipo = 0.90
+# Más estricto: evita perder una tercera respuesta como "A veces".
+umbral_booleano = 0.98
+verdaderos = ["sí", "s", "true", "verdadero", "yes", "y", "1"]
+falsos = ["no", "n", "false", "falso", "0"]
+# Solo cuentan como booleanos si aparecen mezclados con los anteriores.
+verdaderos_afines = ["aprobado", "activo", "x"]
+falsos_afines = ["reprobado", "inactivo"]
+
+# Unidades que se pueden retirar de un número ("20 años" -> 20).
+unidades = ["%", "año", "mes", "semana", "día", "hora", "h", "hr", "min", "minuto", "seg", "s", "kg", "g", "lb", "km", "m", "cm", "mm", "l", "ml", "pt", "punto"]
+# Si más de esta proporción empieza en 0 o supera 15 dígitos (cédulas, teléfonos), se deja como texto.
+max_proporcion_codigos = 0.01
+
+# Para 03/04/2022 cuando la columna no da pistas: true = 3 de abril.
+dia_primero = true
+anio_min = 1900
+anio_max = 2100
+
+# Solo se unen variantes si la columna tiene pocas categorías.
+max_categorias = 50
+max_proporcion_categorias = 0.5
+corregir_erratas = true
+errata_largo_min = 5
+# La forma correcta debe ser al menos estas veces más frecuente que la errata.
+errata_frecuencia_min = 5
+
+# Se eliminan las filas con más de esta proporción de nulos.
+max_nulos_fila = 0.8
+eliminar_duplicados = true
+# Proporción de valores únicos para considerar que una columna identifica registros.
+umbral_identificador = 0.95
+
+# Reglas propias de un dataset (opcionales). Ejemplo para estudiantes_sucio:
+# [limpieza.rangos]
+# edad = [15, 100]
+# promedio = [0, 10]
+# [limpieza.equivalencias.genero]
+# Femenino = ["F", "Mujer", "FEM"]
+# Masculino = ["M", "Hombre", "H", "MASC"]

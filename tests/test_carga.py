@@ -247,3 +247,26 @@ def test_tipo_de_entrada_invalido():
 
 def test_error_carga_es_value_error():
     assert issubclass(ErrorCarga, ValueError)
+
+
+CODIGOS = {"cedula": ["0102345678", "1104567890"], "largo": ["12345678901234567", None], "n": [1, 2]}
+
+
+def test_csv_conserva_ceros_iniciales_y_codigos_largos():
+    df = cargar_archivo(b"cedula;largo;n;nota\n0102345678;12345678901234567;1;0,5\n1104567890;;2;8,25\n", nombre="x.csv")
+    assert df["cedula"].tolist() == CODIGOS["cedula"]
+    assert df["largo"].iloc[0] == "12345678901234567" and pd.isna(df["largo"].iloc[1])
+    # Las demás columnas siguen siendo números.
+    assert df["n"].tolist() == [1, 2] and df["nota"].tolist() == [0.5, 8.25]
+
+
+def test_excel_conserva_ceros_iniciales_y_codigos_largos():
+    df = cargar_archivo(excel_bytes({"A": pd.DataFrame(CODIGOS)}), nombre="x.xlsx")
+    assert df["cedula"].tolist() == CODIGOS["cedula"]
+    assert df["largo"].iloc[0] == "12345678901234567" and pd.isna(df["largo"].iloc[1])
+    assert df["n"].dtype == "int64"
+
+
+def test_excel_convierte_numeros_guardados_como_texto():
+    df = cargar_archivo(excel_bytes({"A": pd.DataFrame({"n": ["5", "7.5"]})}), nombre="x.xlsx")
+    assert df["n"].tolist() == [5, 7.5]

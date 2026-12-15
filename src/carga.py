@@ -15,6 +15,8 @@ Proceso:
      separador (detectar_separador) y el separador decimal, y lo lee con pandas.
    - Excel: leer_excel() comprueba que sea un ZIP válido, que la hoja exista
      y la lee con openpyxl.
+   En ambos, las cédulas, teléfonos y códigos se conservan como texto para no
+   perder ceros iniciales ni dígitos (parece_codigo).
 6. Si el resultado no tiene filas o columnas, se rechaza.
 
 Todos los errores se lanzan como ErrorCarga, con un mensaje en español listo
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -154,6 +157,52 @@ def detectar_separador(texto: str, separadores: list[str], lineas_muestra: int) 
     return mejor
 
 
+def parece_codigo(valor: object) -> bool:
+    """True si el texto es una cédula, teléfono o código que no debe ser número.
+
+    Como número, "0102345678" perdería el cero inicial, y con más de 15 dígitos
+    un decimal de 64 bits ya no puede guardar todas las cifras.
+    """
+    if not isinstance(valor, str):
+        return False
+    digitos = valor.replace(" ", "")
+    return bool(re.fullmatch(r"\+?0\d+", digitos)) or (digitos.isdigit() and len(digitos) > 15)
+
+
+def _conservar_codigos_csv(df: pd.DataFrame, texto: str, opciones: dict) -> pd.DataFrame:
+    """Recupera como texto las columnas de códigos que pandas leyó como números."""
+    numericas = [i for i, tipo in enumerate(df.dtypes) if pd.api.types.is_numeric_dtype(tipo)]
+    # Búsqueda rápida previa: la segunda lectura solo se hace si en el archivo
+    # hay algún número que empiece en 0 (sin ser decimal) o muy largo.
+    posible = re.search(r"(?<![\d.\-/:])0\d|\d{16}", texto)
+    if not numericas or not posible:
+        return df
+    crudo = pd.read_csv(io.StringIO(texto), dtype=object, **opciones)
+    for i in numericas:
+        # Basta un código: dejar texto no pierde nada, y limpieza.py lo convierte
+        # a número si resulta ser un caso aislado.
+        if crudo.iloc[:, i].map(parece_codigo).any():
+            df[df.columns[i]] = crudo.iloc[:, i].infer_objects()
+    return df
+
+
+def _inferir_tipos_excel(df: pd.DataFrame) -> pd.DataFrame:
+    """Asigna el tipo de cada columna leída sin convertir, respetando los códigos."""
+    for col in df.columns:
+        serie = df[col].infer_objects()
+        es_texto = serie.map(lambda v: isinstance(v, str))
+        es_booleano = serie.map(lambda v: isinstance(v, bool))
+        if es_texto.any() and not es_booleano.any() and not serie.map(parece_codigo).any():
+            # Números guardados como texto en Excel ("5"): se convierten solo si
+            # toda la columna es numérica.
+            try:
+                serie = pd.to_numeric(serie)
+            except (ValueError, TypeError):
+                pass
+        df[col] = serie
+    return df
+
+
 def leer_csv(contenido: bytes, config: dict) -> pd.DataFrame:
     """Lee un CSV detectando codificación, separador y separador decimal."""
     # Un byte nulo en el inicio indica un archivo binario (imagen, Excel, etc.)
@@ -167,9 +216,10 @@ def leer_csv(contenido: bytes, config: dict) -> pd.DataFrame:
     sep = detectar_separador(texto, config["separadores"], config["lineas_muestra"])
     # Excel en español guarda los CSV con ';' y usa la coma como decimal (8,5);
     # sin esto, las notas se leerían como texto en lugar de números.
-    decimal = "," if sep == ";" else "."
+    opciones = {"sep": sep, "decimal": "," if sep == ";" else "."}
     try:
-        df = pd.read_csv(io.StringIO(texto), sep=sep, decimal=decimal)
+        df = pd.read_csv(io.StringIO(texto), **opciones)
+        df = _conservar_codigos_csv(df, texto, opciones)
     except pd.errors.EmptyDataError:
         raise ErrorCarga("El archivo CSV no contiene datos.") from None
     except pd.errors.ParserError as e:
@@ -202,7 +252,8 @@ def leer_excel(contenido: bytes, hoja: int | str = 0) -> pd.DataFrame:
     if not existe:
         raise ErrorCarga(f"No se encontró la hoja {hoja!r}. Hojas disponibles: {', '.join(hojas)}.")
     try:
-        df = pd.read_excel(libro, sheet_name=hoja)
+        # dtype=object evita que pandas convierta "0102345678" en 102345678.
+        df = _inferir_tipos_excel(pd.read_excel(libro, sheet_name=hoja, dtype=object))
     except Exception as e:
         raise ErrorCarga(f"No se pudo leer la hoja {hoja!r} del Excel: {e}") from None
     df.attrs.update(hoja=hoja)

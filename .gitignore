@@ -1,0 +1,15 @@
+# Cachés de Python y pytest
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Entorno virtual
+.venv/
+
+#Contexto de claude
+CLAUDE.md
+.claude/
+
+#Docs
+
+docs/

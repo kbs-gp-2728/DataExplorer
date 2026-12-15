@@ -1,0 +1,12 @@
+[carga]
+# Pendiente de decisión (ver CLAUDE.md): tamaño máximo definitivo.
+tamano_max_mb = 50
+# Pendiente de decisión: admitir también ".xls" (requeriría la dependencia xlrd).
+extensiones_excel = [".xlsx"]
+extensiones_csv = [".csv"]
+# Orden de prueba de codificaciones para CSV. "utf-8-sig" lee UTF-8 con o sin BOM.
+# "latin-1" siempre decodifica: va al final.
+codificaciones = ["utf-8-sig", "cp1252", "latin-1"]
+separadores = [",", ";", "\t", "|"]
+# Líneas que se examinan para detectar el separador.
+lineas_muestra = 50

@@ -142,13 +142,12 @@ def _revisar_identificador(serie: pd.Series, repetidas: pd.Series, config: dict)
             f"Aparecen en varias filas con datos distintos: {_ejemplos(varios)}")
 
 
-def _revisar_atipicos(serie: pd.Series, config: dict) -> Problema | None:
-    """Señala valores muy alejados de la mitad central de los datos (método IQR).
+def limites_habituales(valores: pd.Series, config: dict) -> tuple[float, float] | None:
+    """Rango fuera del cual un número es atípico (método IQR); None si no hay base para decidir.
 
     Se usan cuartiles y no media y desviación porque un solo 999 infla ambas
     y puede terminar ocultándose a sí mismo.
     """
-    valores = serie.dropna().astype(float)
     finitos = valores[np.isfinite(valores)]
     if len(finitos) < config["min_valores_atipicos"]:
         return None
@@ -157,12 +156,21 @@ def _revisar_atipicos(serie: pd.Series, config: dict) -> Problema | None:
     if q1 == q3:
         return None
     margen = config["factor_atipicos"] * (q3 - q1)
-    minimo, maximo = q1 - margen, q3 + margen
+    return q1 - margen, q3 + margen
+
+
+def _revisar_atipicos(serie: pd.Series, config: dict) -> Problema | None:
+    """Señala valores muy alejados de la mitad central de los datos."""
+    valores = serie.dropna().astype(float)
+    limites = limites_habituales(valores, config)
+    if limites is None:
+        return None
+    minimo, maximo = limites
     fuera = valores[(valores < minimo) | (valores > maximo)]
     if fuera.empty:
         return None
     # Primero los ejemplos más alejados, que son los más sospechosos.
-    distancia = (fuera - finitos.median()).abs().sort_values(ascending=False)
+    distancia = (fuera - valores[np.isfinite(valores)].median()).abs().sort_values(ascending=False)
     ejemplos = fuera[distancia.index].unique().tolist()
     return ("Valores atípicos", len(fuera), "media",
             f"Fuera de lo habitual [{minimo:.4g}, {maximo:.4g}]: {_ejemplos(ejemplos)}")

@@ -37,6 +37,7 @@ from src.carga import (
     detectar_codificacion,
     detectar_separador,
     leer_config_carga,
+    listar_hojas,
 )
 
 
@@ -161,6 +162,12 @@ def test_cargar_excel_hoja_por_nombre(tmp_path):
     contenido = excel_bytes({"A": pd.DataFrame({"x": [1]}), "B": pd.DataFrame({"y": [2]})})
     df = cargar_archivo(escribir(tmp_path, "d.xlsx", contenido), hoja="B")
     assert list(df.columns) == ["y"]
+
+
+def test_listar_hojas():
+    assert listar_hojas(excel_bytes({"Uno": pd.DataFrame({"a": [1]}), "Dos": pd.DataFrame({"b": [2]})})) == ["Uno", "Dos"]
+    with pytest.raises(ErrorCarga, match="no es un Excel"):
+        listar_hojas(b"a,b\n1,2\n")
 
 
 def test_cargar_excel_hoja_inexistente(tmp_path):

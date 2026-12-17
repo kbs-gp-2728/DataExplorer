@@ -234,18 +234,28 @@ def leer_csv(contenido: bytes, config: dict) -> pd.DataFrame:
     return df
 
 
-def leer_excel(contenido: bytes, hoja: int | str = 0) -> pd.DataFrame:
-    """Lee una hoja de un .xlsx (por índice o por nombre)."""
+def _abrir_excel(contenido: bytes) -> pd.ExcelFile:
+    """Abre un .xlsx sin leer sus hojas, o lanza ErrorCarga si no es válido."""
     # Comprobación rápida antes de llamar a openpyxl: si no empieza como ZIP,
     # no es un .xlsx (por ejemplo, un CSV con la extensión cambiada).
     if not contenido.startswith(FIRMA_ZIP):
         raise ErrorCarga("El archivo no es un Excel .xlsx válido (puede estar dañado o tener otra extensión).")
     try:
-        libro = pd.ExcelFile(io.BytesIO(contenido), engine="openpyxl")
+        return pd.ExcelFile(io.BytesIO(contenido), engine="openpyxl")
     # Se captura Exception porque un ZIP corrupto o un XML inválido lanzan
     # errores de tipos muy distintos según la librería interna que falle.
     except Exception as e:
         raise ErrorCarga(f"No se pudo leer el archivo Excel (¿está dañado?): {e}") from None
+
+
+def listar_hojas(contenido: bytes) -> list[str]:
+    """Devuelve los nombres de las hojas de un .xlsx, para que el usuario elija."""
+    return _abrir_excel(contenido).sheet_names
+
+
+def leer_excel(contenido: bytes, hoja: int | str = 0) -> pd.DataFrame:
+    """Lee una hoja de un .xlsx (por índice o por nombre)."""
+    libro = _abrir_excel(contenido)
     hojas = libro.sheet_names
     # La hoja puede pedirse por nombre ("Notas") o por posición (0, 1, ...).
     existe = hoja in hojas if isinstance(hoja, str) else 0 <= hoja < len(hojas)

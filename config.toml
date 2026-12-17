@@ -100,3 +100,21 @@ min_valores_atipicos = 10
 
 # Se señalan las categorías que no llegan a esta proporción de los datos.
 proporcion_categoria_rara = 0.02
+
+
+[estadistica]
+# "spearman" = por orden, resiste valores extremos como un 999; "pearson" = relación en línea recta.
+metodo_correlacion = "spearman"
+# Con menos filas en que ambas columnas tengan dato, la correlación se deja vacía.
+min_pares_correlacion = 10
+
+
+[graficos]
+# Barras como máximo en un histograma.
+max_intervalos = 40
+# Categorías que se dibujan; las demás se suman en una sola barra.
+max_barras = 15
+# Puntos de una línea de tiempo: si los días no caben se agrupa por mes, y si no, por año.
+max_periodos = 120
+# En un gráfico de dispersión con más filas se dibuja una muestra al azar.
+max_puntos = 3000

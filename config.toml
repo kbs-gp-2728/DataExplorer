@@ -83,3 +83,20 @@ max_proporcion_categorias = 0.5
 # Roles fijados a mano (opcional). Ejemplo:
 # [roles.asignados]
 # hijos = "numérica discreta"
+
+
+[calidad]
+# Gravedad de los nulos de una columna: media o alta si superan esta proporción; si no, baja.
+nulos_media = 0.05
+nulos_alta = 0.30
+# Con menos valores únicos que esta proporción, un identificador repetido se considera normal.
+umbral_identificador = 0.95
+
+# Distancia a los cuartiles, en rangos intercuartílicos, para señalar un atípico.
+# 3 = solo valores extremos; 1.5 = más estricto, señala muchos valores legítimos.
+factor_atipicos = 3.0
+# Con menos datos los cuartiles no son fiables y no se buscan atípicos.
+min_valores_atipicos = 10
+
+# Se señalan las categorías que no llegan a esta proporción de los datos.
+proporcion_categoria_rara = 0.02

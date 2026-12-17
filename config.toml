@@ -57,3 +57,29 @@ umbral_identificador = 0.95
 # [limpieza.equivalencias.genero]
 # Femenino = ["F", "Mujer", "FEM"]
 # Masculino = ["M", "Hombre", "H", "MASC"]
+
+
+[roles]
+# Proporción de valores únicos para considerar que una columna identifica registros.
+umbral_identificador = 0.95
+# Palabras del nombre de la columna que indican un identificador (sin distinguir mayúsculas ni tildes).
+nombres_identificador = ["id", "uuid", "código", "cod", "cédula", "dni", "ruc", "pasaporte", "teléfono", "celular", "correo", "email"]
+# Filas mínimas para tomar 1, 2, 3... como numeración y no como un dato.
+min_filas_secuencia = 10
+# Un texto es un código si al menos esta proporción lo parece ("EST-00123").
+umbral_codigos = 0.90
+
+# Con al menos esta proporción de enteros la columna es discreta; si no, continua.
+umbral_enteros = 0.95
+# Enteros seguidos desde 0 o 1 (semestre, nivel): categórica si no hay más códigos que estos.
+max_codigos_categoria = 12
+# Proporción de datos que deben cubrir esos códigos; el resto se considera error de digitación.
+cobertura_codigos = 0.97
+
+# Un texto es categórico si tiene pocos valores distintos y se repiten.
+max_categorias = 50
+max_proporcion_categorias = 0.5
+
+# Roles fijados a mano (opcional). Ejemplo:
+# [roles.asignados]
+# hijos = "numérica discreta"

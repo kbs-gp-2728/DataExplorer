@@ -1,0 +1,20 @@
+{# Pantalla 1a: todavía no hay un archivo abierto. #}
+{% extends "base.html" %}
+{% from "macros.html" import mensajes with context %}
+{% block titulo %}Cargar{% endblock %}
+
+{% block contenido %}
+<div class="subir">
+  {{ mensajes() }}
+  <form class="zona" action="{{ url_for('subir') }}" method="post" enctype="multipart/form-data">
+    <h1>Arrastra tu archivo aquí</h1>
+    <p>Formatos admitidos: {{ extensiones|map("replace", ".", "")|map("upper")|join(", ") }} (hasta {{ maximo }} MB)</p>
+    <span class="boton">Seleccionar archivo</span>
+    <input type="file" name="archivo" accept="{{ extensiones|join(',') }}" aria-label="Seleccionar archivo" data-autoenviar>
+    {% if hay_ejemplo %}
+      <button class="enlace" formaction="{{ url_for('ejemplo') }}">o usar el dataset de ejemplo</button>
+    {% endif %}
+  </form>
+  <p class="nota">Nota: el archivo original no se modifica. Solo se lee para el análisis.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,46 @@
+{# Pantalla 2: calidad de los datos. #}
+{% extends "base.html" %}
+{% from "macros.html" import tabla %}
+{% block titulo %}Diagnóstico{% endblock %}
+
+{% block contenido %}
+<h1>Diagnóstico de calidad</h1>
+
+<section class="indicadores bloque">
+  {% for titulo, (cantidad, porcentaje) in indicadores.items() %}
+    <div class="tarjeta redondeada">
+      <h2>{{ titulo }}</h2>
+      <p class="cifra">{{ cantidad|numero }} · {{ "%g"|format(porcentaje) }} %</p>
+    </div>
+  {% endfor %}
+</section>
+
+<section class="bloque">
+  <h2>Detalle por columna</h2>
+  {{ tabla(detalle) }}
+</section>
+
+{# PENDIENTE: no hay un módulo que aplique estas correcciones. #}
+<section class="tarjeta redondeada bloque">
+  <h2>Correcciones propuestas (ninguna se aplica sin confirmación)</h2>
+  <div class="correcciones">
+    {% for texto in ["Eliminar duplicados", "Imputar faltantes", "Convertir tipo"] %}
+      <button class="boton" title="{{ PENDIENTE }}" disabled>{{ texto }}</button>
+    {% endfor %}
+  </div>
+  <p class="nota">Al aplicar, se crea una copia del dataset. El original permanece sin cambios.</p>
+</section>
+
+<details>
+  <summary>Qué hizo la limpieza automática: {{ limpieza.filas_eliminadas|length|numero }} filas eliminadas y
+    {{ limpieza.irreparables|length|numero }} valores vaciados</summary>
+  <h2>Cambios realizados</h2>
+  {{ tabla(limpieza.cambios, "Los datos no necesitaron ningún cambio.", maximo=max_filas) }}
+  <h2>Valores vaciados</h2>
+  <p class="detalle">No se pudieron interpretar: su celda quedó vacía y el resto de la fila se conserva.
+    Las filas se cuentan desde 0.</p>
+  {{ tabla(limpieza.irreparables, "No se vació ningún valor.", maximo=max_filas) }}
+  <h2>Filas eliminadas</h2>
+  {{ tabla(limpieza.filas_eliminadas, "No se eliminó ninguna fila.", maximo=max_filas) }}
+</details>
+{% endblock %}

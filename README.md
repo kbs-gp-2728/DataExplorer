@@ -16,8 +16,19 @@ Esta sección es para la especificación de las herramientas que se van a utiliz
 | scipy | Estadística, optimización, álgebra lineal y procesamiento de señales | Cálculo científico |
 | openpyxl | Lectura y escritura de archivos `.xlsx` (Office Open XML) | Entrada/salida |
 | plotly | Gráficos interactivos basados en especificaciones JSON renderizadas con plotly.js | Visualización |
-| streamlit | Construcción de aplicaciones web de datos en Python puro | Presentación |
+| flask | Servidor web en Python: recibe las peticiones y entrega las páginas | Servidor |
 | pytest | Framework de pruebas unitarias e integración | Verificación |
+
+### Interfaz gráfica:
+
+La interfaz se construye con HTML, CSS y JavaScript, sin otros frameworks. Estas tecnologías las interpreta el navegador, por lo que no se instalan.
+
+| Tecnología | Función principal | Ubicación |
+|---|---|---|
+| HTML | Estructura de cada pantalla, en plantillas que Flask completa con los resultados | `templates/` |
+| CSS | Diseño: colores, distribución y adaptación a distintos tamaños de pantalla | `static/estilos.css` |
+| JavaScript | Solo lo que HTML y CSS no pueden hacer: enviar un formulario al cambiar un campo y dibujar los gráficos de Plotly | `static/app.js` |
+
 ---
 
 ## Instalación y preparación del entorno: 
@@ -96,7 +107,7 @@ El archivo `requirements.txt` contiene la lista de librerías que usa el proyect
 ##### 5. Verificar la instalación
 
 ```bash
-python -c "import pandas, streamlit, plotly, openpyxl, scipy; print('Instalación correcta')"
+python -c "import pandas, flask, plotly, openpyxl, scipy; print('Instalación correcta')"
 ```
 
 Si ves `Instalación correcta`, todo está listo.
@@ -106,10 +117,10 @@ Si ves `Instalación correcta`, todo está listo.
 Con el entorno activado:
 
 ```bash
-streamlit run app.py
+python app.py
 ```
 
-Se abrirá el navegador en `http://localhost:8501`. Para detener la aplicación, vuelve a la terminal y presiona `Ctrl + C`.
+Abre `http://localhost:8000` en el navegador. Para detener la aplicación, vuelve a la terminal y presiona `Ctrl + C`.
 
 #### Desactivar el entorno
 
@@ -127,4 +138,5 @@ deactivate
 | La activación en PowerShell falla por permisos | Ejecuta `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (ver paso 3). |
 | `pip install` falla por red | Revisa tu conexión o la configuración de red de tu equipo. |
 | `(.venv)` no aparece tras activar | Vuelve a ejecutar el comando de activación desde la carpeta del proyecto. |
-| `streamlit` no se reconoce | Asegúrate de que el entorno esté activado antes de ejecutar la aplicación. |
+| `No module named 'flask'` | Activa el entorno (paso 3) e instala las librerías (paso 4) antes de ejecutar la aplicación. |
+| El puerto 8000 está ocupado | Cambia `puerto` en la sección `[interfaz]` de `config.toml` y usa ese número en la dirección. |

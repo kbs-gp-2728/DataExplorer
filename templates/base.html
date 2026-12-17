@@ -1,0 +1,33 @@
+{# Estructura común: cabecera, mensajes y contenido. Cada pantalla la completa. #}
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}{% endblock %} · Data Explorer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='estilos.css') }}">
+</head>
+<body>
+  <header class="cabecera">
+    <div class="marca">Data Explorer</div>
+    <nav aria-label="Pantallas">
+      {% for ruta, texto in pantallas.items() %}
+        {% if hay_datos or ruta == "cargar" %}
+          <a href="{{ url_for(ruta) }}"{% if request.endpoint == ruta %} aria-current="page"{% endif %}>{{ texto }}</a>
+        {% else %}
+          <span title="Primero carga un archivo">{{ texto }}</span>
+        {% endif %}
+      {% endfor %}
+    </nav>
+  </header>
+
+  <main class="{% block clase %}{% endblock %}">
+    {% block contenido %}{% endblock %}
+  </main>
+
+  {% block guiones %}{% endblock %}
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+{# Pantalla 3: catálogo, gráfico y validación. #}
+{% extends "base.html" %}
+{% from "macros.html" import icono %}
+{% block titulo %}Gráficos{% endblock %}
+{% block clase %}pantalla-graficos{% endblock %}
+
+{% block contenido %}
+{# Cambiar una variable envía el formulario para actualizar el catálogo.
+   Elegir una tarjeta no: son botones de opción y su borde lo pone el CSS. #}
+<form class="panel" action="{{ url_for('elegir_grafico') }}" method="post" autocomplete="off">
+  <h2 id="catalogo">Catálogo de gráficos</h2>
+  <fieldset class="catalogo" aria-labelledby="catalogo">
+    {% for tipo, requisito in catalogo.items() %}
+      {% set activo = tipo in compatibles %}
+      <label class="opcion">
+        <input type="radio" name="tipo" value="{{ tipo }}"{% if tipo == analisis.tipo %} checked{% endif %}{% if not activo %} disabled{% endif %}>
+        {{ icono(tipo) }}
+        <span class="fuerte">{{ tipo }}</span>
+        {% if activo %}<span class="detalle actual">Selección actual</span>
+        {% else %}<span class="detalle">{{ requisito }}</span>{% endif %}
+      </label>
+    {% endfor %}
+  </fieldset>
+
+  <h2>Variables</h2>
+  <label>Variable X
+    <select name="x" data-autoenviar>
+      {% for c in columnas %}<option value="{{ c }}"{% if c == analisis.x %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Variable Y (opcional)
+    <select name="y" data-autoenviar>
+      <option value="">Ninguna</option>
+      {% for c in numericas %}<option value="{{ c }}"{% if c == analisis.y %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+  </label>
+  {# PENDIENTE: ningún gráfico de graficos.py separa los datos por grupos. #}
+  <label>Agrupar por (opcional)
+    <select title="{{ PENDIENTE }}" disabled><option>Ninguna</option></select>
+  </label>
+  <label class="interruptor" title="Un valor extremo, como una edad de 999, aplasta el resto del gráfico. Los datos no se modifican.">
+    <input type="checkbox" name="recortar"{% if analisis.recortar %} checked{% endif %}> Dejar fuera los valores atípicos
+  </label>
+  <button class="boton fuerte" name="generar" value="si"{% if not analisis.tipo %} disabled{% endif %}>Generar gráfico</button>
+  <p class="nota">Solo se activan los gráficos compatibles con las variables elegidas.</p>
+</form>
+
+<div class="centro">
+  {% if not analisis.generado %}
+    <p class="aviso">La variable X elegida no se puede graficar. Elige otra en el panel.</p>
+  {% else %}
+    <section class="tarjeta bloque">
+      <h2>{{ analisis.generado[0] }}: {{ analisis.generado[1] }}</h2>
+      {% if sin_generar %}
+        <p class="detalle">Cambiaste la selección. Pulsa «Generar gráfico» para actualizarlo.</p>
+      {% endif %}
+      {% if figura %}
+        <div class="grafico" data-figura="figura"></div>
+        <script type="application/json" id="figura">{{ figura }}</script>
+      {% else %}
+        <p class="aviso">{{ error }}</p>
+      {% endif %}
+    </section>
+
+    <section class="tarjeta">
+      <h2>Estadísticos de la variable</h2>
+      <dl class="medidas">
+        {% for nombre, medida in medidas.items() %}<div><dt>{{ nombre }}</dt><dd>{{ medida }}</dd></div>{% endfor %}
+      </dl>
+      {% if "Asimetría" in medidas %}
+        <p class="detalle">Si la asimetría es alta, la mediana describe mejor. Las medidas incluyen los valores atípicos,
+          aunque no se dibujen.</p>
+      {% endif %}
+      {# PENDIENTE: depende de src/reportes.py. #}
+      <button class="boton" title="{{ PENDIENTE }}" disabled>Agregar al reporte</button>
+    </section>
+  {% endif %}
+</div>
+
+<aside class="lateral">
+  <section class="tarjeta validacion">
+    <h2>Validación</h2>
+    {% for mensaje in validacion %}<p>{{ mensaje }}</p>{% endfor %}
+    <p>Por qué: {{ motivo }}</p>
+  </section>
+  <p class="nota">Los tipos deshabilitados explican qué variables necesitan para activarse.</p>
+</aside>
+{% endblock %}
+
+{% block guiones %}{% if figura %}<script src="{{ url_for('plotly_js') }}"></script>{% endif %}{% endblock %}

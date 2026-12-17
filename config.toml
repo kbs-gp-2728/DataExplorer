@@ -118,3 +118,16 @@ max_barras = 15
 max_periodos = 120
 # En un gráfico de dispersión con más filas se dibuja una muestra al azar.
 max_puntos = 3000
+
+
+[interfaz]
+# Dirección de la aplicación: http://localhost:<puerto>
+puerto = 8000
+# Filas de la muestra que aparece al cargar un archivo.
+filas_muestra = 10
+# Categorías que se listan en las frecuencias; las demás se suman en "Otros".
+max_categorias = 10
+# Filas que se muestran de cada registro de la limpieza.
+max_filas_registro = 200
+# Archivos abiertos a la vez en memoria. Al pasar el límite se olvida el más antiguo.
+max_sesiones = 5

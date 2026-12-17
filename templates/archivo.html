@@ -1,0 +1,81 @@
+{# Pantalla 1b: archivo abierto. #}
+{% extends "base.html" %}
+{% from "macros.html" import tabla, mensajes with context %}
+{% block titulo %}{{ analisis.nombre }}{% endblock %}
+
+{% block contenido %}
+<h1>{{ analisis.nombre }}</h1>
+{{ mensajes() }}
+{% if hay_datos %}
+  <p>{{ datos|length|numero }} filas · {{ datos.shape[1]|numero }} columnas, después de la limpieza automática</p>
+{% endif %}
+
+{% if analisis.hojas|length > 1 %}
+  <form class="hoja" action="{{ url_for('cambiar_hoja') }}" method="post" autocomplete="off">
+    <label>Hoja
+      <select name="hoja" data-autoenviar>
+        {% for hoja in analisis.hojas %}
+          <option{% if hoja == analisis.hoja %} selected{% endif %}>{{ hoja }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+{% endif %}
+
+{# Si la hoja no se pudo leer, solo se ofrece elegir otra. #}
+{% if not hay_datos %}
+  <form action="{{ url_for('cerrar') }}" method="post"><button class="enlace">Cargar otro archivo</button></form>
+{% else %}
+<div class="columnas">
+  <div>
+    <section class="bloque">
+      <h2>Estructura de columnas</h2>
+      <div class="tabla estructura">
+        <table>
+          <thead>
+            <tr><th scope="col">Columna</th><th scope="col">Tipo detectado</th><th scope="col">Rol inferido</th>
+                <th scope="col">Valores faltantes</th></tr>
+          </thead>
+          <tbody>
+            {% for c in estructura %}
+              <tr id="columna-{{ loop.index0 }}">
+                <td>{{ c.columna }}</td>
+                <td>{{ c.tipo }}</td>
+                <td>
+                  <form action="{{ url_for('corregir_rol') }}" method="post" autocomplete="off">
+                    <input type="hidden" name="columna" value="{{ loop.index0 }}">
+                    <select name="rol" aria-label="Rol de {{ c.columna }}" title="Por qué: {{ c.motivo }}" data-autoenviar>
+                      {% for rol in opciones_rol %}
+                        <option{% if rol == c.rol %} selected{% endif %}>{{ rol }}</option>
+                      {% endfor %}
+                    </select>
+                  </form>
+                </td>
+                <td>{{ c.faltantes }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="nota">El rol inferido se puede corregir desde el desplegable. Pasa el cursor sobre él para ver por qué se eligió.</p>
+    </section>
+
+    <section>
+      <h2>Muestra de registros (primeras {{ muestra|length }} filas)</h2>
+      {{ tabla(muestra, clase="muestra") }}
+    </section>
+  </div>
+
+  <aside class="tarjeta alta resumen">
+    <h2>Resumen del archivo</h2>
+    {% for texto, n in resumen.items() %}
+      <p>{{ texto }}: {{ n|numero }}</p>
+    {% endfor %}
+    <p class="fuerte siguiente">Siguiente paso</p>
+    <a class="boton" href="{{ url_for('diagnostico') }}">Ver diagnóstico de calidad</a>
+    <a class="boton" href="{{ url_for('descargar_datos') }}">Descargar datos limpios (CSV)</a>
+    <form action="{{ url_for('cerrar') }}" method="post"><button class="enlace">Cargar otro archivo</button></form>
+  </aside>
+</div>
+{% endif %}
+{% endblock %}

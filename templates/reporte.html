@@ -1,0 +1,32 @@
+{# Pantalla 5. PENDIENTE: solo el diseño. La lógica irá en src/reportes.py. #}
+{% extends "base.html" %}
+{% block titulo %}Reporte{% endblock %}
+
+{% block contenido %}
+<h1>Reporte exportable</h1>
+<div class="columnas pantalla-reporte">
+  <form class="tarjeta">
+    {# "disabled" en el fieldset desactiva todo lo que contiene. #}
+    <fieldset disabled>
+      <legend>Secciones a incluir</legend>
+      {% for texto in ["Resumen de calidad (incluye advertencias)", "Estadísticas descriptivas",
+                       "Gráficos agregados al reporte", "Documentación de limitaciones"] %}
+        <label><input type="checkbox">{{ texto }}</label>
+      {% endfor %}
+    </fieldset>
+    <fieldset disabled>
+      <legend>Formato de salida</legend>
+      {% for texto in ["Excel (.xlsx)", "PDF", "HTML"] %}
+        <label><input type="radio" name="formato">{{ texto }}</label>
+      {% endfor %}
+    </fieldset>
+    <button class="boton fuerte" title="{{ PENDIENTE }}" disabled>Descargar reporte</button>
+  </form>
+
+  <section class="tarjeta alta centrado">
+    <h2>Vista previa</h2>
+    <p class="detalle">{{ PENDIENTE }}</p>
+    <p class="nota">El reporte incluye las advertencias de calidad, no solo los resultados.</p>
+  </section>
+</div>
+{% endblock %}

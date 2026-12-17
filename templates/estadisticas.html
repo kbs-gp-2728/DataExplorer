@@ -1,0 +1,67 @@
+{# Pantalla 4: estadística descriptiva. #}
+{% extends "base.html" %}
+{% from "macros.html" import tabla %}
+{% block titulo %}Estadísticas{% endblock %}
+
+{% block contenido %}
+<h1>Estadísticas descriptivas</h1>
+<section class="bloque">{{ tabla(numericas, "No hay columnas numéricas.") }}</section>
+
+<div class="columnas bloque">
+  <div>
+    <section class="bloque" id="frecuencias">
+      <h2>Frecuencias de una variable categórica</h2>
+      {% if categoricas %}
+        <form class="frecuencias" action="{{ url_for('estadisticas') }}#frecuencias" autocomplete="off">
+          <select name="variable" aria-label="Variable categórica" data-autoenviar>
+            {% for c in categoricas %}<option value="{{ c }}"{% if c == elegida %} selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+        </form>
+        {{ tabla(frecuencias, "La columna no tiene datos.") }}
+      {% else %}
+        <p class="aviso">No hay columnas categóricas.</p>
+      {% endif %}
+    </section>
+
+    {# PENDIENTE: estadistica.py no genera advertencias. #}
+    <section class="tarjeta">
+      <h2>Advertencias de cálculo</h2>
+      <p class="detalle">{{ PENDIENTE }}</p>
+    </section>
+  </div>
+
+  <div>
+    <section class="tarjeta">
+      <h2>Correlación entre variables numéricas</h2>
+      {% if correlaciones.empty %}
+        <p class="aviso">Se necesitan al menos dos columnas numéricas.</p>
+      {% else %}
+        <div class="matriz" tabindex="0">
+          <table>
+            <thead><tr><th></th>{% for c in correlaciones.columns %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+            <tbody>
+              {% for fila in correlaciones.itertuples(name=None) %}
+                {% set i = loop.index %}
+                <tr>
+                  <th scope="row">{{ fila[0] }}</th>
+                  {% for r in fila[1:] %}<td{% if loop.index == i %} class="diagonal"{% endif %}>{{ r|correlacion }}</td>{% endfor %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+      {# PENDIENTE: estadistica.py no calcula el p-valor. #}
+      <p class="detalle">p-valor: {{ PENDIENTE|lower }}</p>
+    </section>
+    <p class="nota">Solo se comparan variables numéricas. Correlación no implica causalidad.</p>
+  </div>
+</div>
+
+{% if otras %}
+<details>
+  <summary>Más medidas: cuartiles, curtosis, modas y fechas</summary>
+  {% for t in otras %}{{ tabla(t) }}{% endfor %}
+</details>
+{% endif %}
+{% endblock %}

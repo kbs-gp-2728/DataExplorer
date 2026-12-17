@@ -1,269 +1,391 @@
 """
-Interfaz web de Data Explorer. Se ejecuta con: streamlit run app.py
+Servidor web de Data Explorer. Se ejecuta con: python app.py
 
-Este archivo solo presenta: los cálculos están en src/. Streamlit lo ejecuta de
-arriba abajo cada vez que el usuario cambia algo, por eso la lectura y la
-limpieza, que son lo más lento, se guardan en caché.
+Cada pantalla del prototipo tiene una ruta aquí y una plantilla en templates/:
 
-Proceso:
-1. El usuario sube un CSV o un Excel (y elige la hoja).
-2. cargar_archivo() y limpiar().
-3. detectar_roles(), con los roles que el usuario corrija en "Variables".
-4. evaluar_calidad() y describir() usan esos roles.
-5. Cada resultado se muestra en su pestaña.
+    /cargar -> /diagnostico -> /graficos -> /estadisticas -> /reporte
+
+Reparto del trabajo:
+- src/            cálculos (no saben nada de la web)
+- src/vistas.py   prepara los resultados para mostrarlos
+- app.py          recibe las peticiones y elige la plantilla
+- templates/      HTML
+- static/         CSS y el poco JavaScript necesario
+
+Cómo se recuerda el archivo abierto: el navegador guarda en una cookie solo un
+identificador al azar, y los datos quedan en la memoria del servidor (ANALISIS).
+No se escriben en el disco, y se pierden al cerrar la aplicación.
+
+Las acciones que cambian algo (subir, corregir un rol...) llegan por POST y
+terminan en una redirección: así, recargar la página no las repite.
+
+Lo que el prototipo muestra pero aún no tiene módulo en src/ está desactivado y
+marcado con PENDIENTE: las correcciones, los gráficos de caja y de barras
+agrupadas, el p-valor, las advertencias de cálculo y el reporte.
 """
 
 from __future__ import annotations
 
+import io
+import secrets
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
+from threading import Lock
 
 import pandas as pd
-import streamlit as st
+import plotly
+from flask import Flask, flash, g, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from markupsafe import Markup
 
-from src.calidad import ResultadoCalidad, evaluar_calidad
+from src import vistas
+from src.calidad import evaluar_calidad
 from src.carga import ErrorCarga, cargar_archivo, leer_config_carga, listar_hojas
-from src.estadistica import ResultadoEstadistica, describir
-from src.graficos import ROLES_GRAFICABLES, ErrorGraficos, dispersion, graficar_columna, mapa_correlaciones
+from src.estadistica import describir
+from src.graficos import ROLES_GRAFICABLES, ErrorGraficos
 from src.limpieza import ErrorLimpieza, ResultadoLimpieza, limpiar
 from src.roles import ErrorRoles, Rol, detectar_roles, leer_config_roles
 
-FILAS_VISTA_PREVIA = 1000
-ICONOS_GRAVEDAD = {"alta": "🔴 Alta", "media": "🟠 Media", "baja": "🟡 Baja"}
-# Encabezados de las tablas: los de los módulos están pensados para el código.
-TITULOS = {
-    "columna": "Columna", "accion": "Acción", "cantidad": "Cantidad", "detalle": "Detalle",
-    "fila": "Fila", "valor": "Valor", "motivo": "Motivo", "rol": "Rol", "nulos": "Nulos",
-    "porcentaje_nulos": "% nulos", "distintos": "Valores distintos", "problema": "Problema",
-    "gravedad": "Gravedad", "datos": "Datos", "media": "Media", "mediana": "Mediana",
-    "desviacion": "Desviación", "minimo": "Mínimo", "q1": "Cuartil 1", "q3": "Cuartil 3",
-    "maximo": "Máximo", "asimetria": "Asimetría", "curtosis": "Curtosis", "moda": "Moda",
-    "cantidad_moda": "Casos de la moda", "porcentaje_moda": "% de la moda", "porcentaje": "%",
-    "primera": "Primera", "ultima": "Última", "dias": "Días entre ambas",
-}
+EJEMPLO = Path(__file__).parent / "datasets" / "estudiantes_sucio.csv"
+PANTALLAS = {"cargar": "Cargar", "diagnostico": "Diagnóstico", "graficos": "Gráficos",
+             "estadisticas": "Estadísticas", "reporte": "Reporte"}
+CONFIG = vistas.leer_config_interfaz()
+CONFIG_CARGA = leer_config_carga()
+# El formulario pesa algo más que el archivo que lleva dentro. El límite exacto lo aplica carga.py.
+MAX_PETICION = (CONFIG_CARGA["tamano_max_mb"] + 1) * 1024 * 1024
+
+app = Flask(__name__)
+app.config.update(
+    # Firma la cookie. Puede cambiar en cada arranque, porque los datos tampoco se conservan.
+    SECRET_KEY=secrets.token_hex(32),
+    # Otra página web no puede enviar formularios en nombre del usuario.
+    SESSION_COOKIE_SAMESITE="Lax",
+    MAX_CONTENT_LENGTH=MAX_PETICION,
+)
+app.add_template_filter(vistas.formatear, "valor")
+app.add_template_filter(vistas.numero, "numero")
+app.add_template_filter(vistas.correlacion, "correlacion")
 
 
 # ==========================================================================
-# Cálculos en caché
+# Estado
 # ==========================================================================
 
-# max_entries y ttl limitan la memoria: cada entrada guarda un dataset completo.
-@st.cache_data(show_spinner="Leyendo el archivo...", max_entries=5, ttl=3600)
-def _cargar(contenido: bytes, nombre: str, hoja: int | str) -> pd.DataFrame:
-    return cargar_archivo(contenido, nombre, hoja)
+@dataclass
+class Analisis:
+    """Todo lo que se recuerda del archivo que abrió un usuario."""
+    nombre: str
+    hojas: list[str] = field(default_factory=list)
+    hoja: str | int = 0
+    contenido: bytes = b""  # Solo se conserva si hay otras hojas que abrir.
+    limpieza: ResultadoLimpieza | None = None
+    roles_usuario: dict[str, str] = field(default_factory=dict)
+    # Pantalla de gráficos: lo elegido en el panel y lo que se dibujó (tipo, x, y, recortar).
+    tipo: str | None = None
+    x: str | None = None
+    y: str | None = None
+    recortar: bool = True
+    generado: tuple | None = None
+    categorica: str | None = None
+
+    @property
+    def datos(self) -> pd.DataFrame:
+        return self.limpieza.datos
+
+    def roles(self) -> pd.DataFrame:
+        """Roles detectados más los que corrigió el usuario."""
+        fijos = leer_config_roles().get("asignados", {})
+        return detectar_roles(self.datos, {"asignados": {**fijos, **self.roles_usuario}})
 
 
-@st.cache_data(show_spinner="Limpiando los datos...", max_entries=5, ttl=3600)
-def _limpiar(df: pd.DataFrame) -> ResultadoLimpieza:
-    return limpiar(df)
+ANALISIS: OrderedDict[str, Analisis] = OrderedDict()
+# Flask atiende varias peticiones a la vez: el candado evita que dos cambien ANALISIS juntas.
+_candado = Lock()
+
+
+def _guardar(analisis: Analisis) -> None:
+    with _candado:
+        ANALISIS.pop(session.get("id"), None)
+        session["id"] = secrets.token_hex(16)
+        ANALISIS[session["id"]] = analisis
+        while len(ANALISIS) > CONFIG["max_sesiones"]:
+            ANALISIS.popitem(last=False)
+
+
+def _analisis_actual() -> Analisis | None:
+    with _candado:
+        actual = ANALISIS.get(session.get("id"))
+        if actual:
+            # El usado más recientemente pasa al final: el primero es el que se olvida.
+            ANALISIS.move_to_end(session["id"])
+        return actual
+
+
+def con_datos(vista):
+    """Deja pasar a una pantalla solo si hay un archivo abierto."""
+    @wraps(vista)
+    def envoltura(*args, **kwargs):
+        g.analisis = _analisis_actual()
+        if g.analisis is None or g.analisis.limpieza is None:
+            if "id" in session and g.analisis is None:
+                session.clear()
+                flash("El archivo ya no está en memoria. Vuelve a cargarlo.")
+            return redirect(url_for("cargar"))
+        return vista(*args, **kwargs)
+    return envoltura
+
+
+@app.before_request
+def _rechazar_peticion_enorme():
+    if (request.content_length or 0) <= MAX_PETICION:
+        return None
+    # Hay que recibir el envío completo, sin guardarlo: si se corta a la mitad, el
+    # navegador muestra "conexión perdida" en lugar del mensaje.
+    entrada, faltan = request.environ["wsgi.input"], request.content_length
+    while faltan > 0 and (trozo := entrada.read(min(faltan, 1024 * 1024))):
+        faltan -= len(trozo)
+    flash(f"El archivo supera el máximo permitido de {CONFIG_CARGA['tamano_max_mb']} MB.")
+    return redirect(url_for("cargar"))
+
+
+@app.context_processor
+def _comunes() -> dict:
+    """Variables que usa la cabecera en todas las pantallas."""
+    actual = _analisis_actual()
+    return {"pantallas": PANTALLAS, "hay_datos": bool(actual and actual.limpieza), "PENDIENTE": vistas.PENDIENTE}
 
 
 # ==========================================================================
-# Ayudas de presentación
+# 1. Cargar
 # ==========================================================================
 
-def _numero(n: int) -> str:
-    """Separa los miles con un espacio fino: 10 000."""
-    return f"{n:,}".replace(",", " ")
+def _abrir_hoja(analisis: Analisis, contenido: bytes, hoja: str | int) -> None:
+    """Lee y limpia una hoja. Si falla, el análisis queda como estaba."""
+    analisis.limpieza = limpiar(cargar_archivo(contenido, analisis.nombre, hoja))
+    analisis.hoja = hoja
 
 
-def _tabla(df: pd.DataFrame, vacia: str) -> None:
-    """Muestra una tabla con encabezados legibles, o un aviso si no tiene filas."""
-    if df.empty:
-        st.info(vacia)
-        return
-    df = df.rename(columns=TITULOS)
-    for col in df.columns:
-        if pd.api.types.is_object_dtype(df[col]):
-            # Streamlit no admite mezclar textos y números en una misma columna.
-            df[col] = df[col].map(lambda v: "" if pd.isna(v) else str(v))
-    formatos = {
-        col: st.column_config.NumberColumn(format="%.2f")
-        for col in df.select_dtypes("float").columns
-    } | {
-        col: st.column_config.DateColumn(format="DD/MM/YYYY")
-        for col in df.select_dtypes(["datetime", "datetimetz"]).columns
-    }
-    st.dataframe(df, hide_index=True, column_config=formatos)
-
-
-def _metricas(valores: dict[str, str]) -> None:
-    for espacio, (titulo, valor) in zip(st.columns(len(valores)), valores.items()):
-        espacio.metric(titulo, valor)
-
-
-def _grafico(figura) -> None:
-    # theme=None conserva los colores elegidos en graficos.py.
-    st.plotly_chart(figura, theme=None, config={"displaylogo": False})
-
-
-# ==========================================================================
-# Pestañas
-# ==========================================================================
-
-def _pestana_datos(datos: pd.DataFrame, nombre: str) -> None:
-    _metricas({"Filas": _numero(len(datos)), "Columnas": _numero(datos.shape[1])})
-    if len(datos) > FILAS_VISTA_PREVIA:
-        st.caption(f"Se muestran las primeras {_numero(FILAS_VISTA_PREVIA)} filas. La descarga las incluye todas.")
-    st.dataframe(datos.head(FILAS_VISTA_PREVIA), hide_index=True)
-    st.download_button(
-        "Descargar datos limpios (CSV)",
-        # Con BOM ("utf-8-sig"), Excel reconoce las tildes.
-        data=datos.to_csv(index=False).encode("utf-8-sig"),
-        file_name=f"{Path(nombre).stem}_limpio.csv",
-        mime="text/csv",
-        on_click="ignore",
-    )
-
-
-def _pestana_limpieza(original: pd.DataFrame, resultado: ResultadoLimpieza) -> None:
-    _metricas({
-        "Filas recibidas": _numero(len(original)),
-        "Filas eliminadas": _numero(len(resultado.filas_eliminadas)),
-        "Valores eliminados": _numero(len(resultado.irreparables)),
-    })
-    st.subheader("Cambios realizados")
-    _tabla(resultado.cambios, "Los datos no necesitaron ningún cambio.")
-    st.subheader("Valores eliminados")
-    st.caption("No se pudieron interpretar. Su celda quedó vacía; el resto de la fila se conserva. "
-               "Las filas se cuentan desde 0.")
-    _tabla(resultado.irreparables, "No se eliminó ningún valor.")
-    st.subheader("Filas eliminadas")
-    _tabla(resultado.filas_eliminadas, "No se eliminó ninguna fila.")
-
-
-def _pestana_variables(datos: pd.DataFrame, clave: str) -> pd.DataFrame:
-    """Muestra los roles, permite corregirlos y devuelve los definitivos."""
-    st.caption("El rol decide cómo se analiza cada columna. Si alguno no es correcto, cámbialo en la tabla.")
-    detectados = detectar_roles(datos)
-    editados = st.data_editor(
-        detectados,
-        hide_index=True,
-        disabled=["columna", "motivo"],
-        column_config={
-            "columna": "Columna",
-            "rol": st.column_config.SelectboxColumn("Rol", options=[r.value for r in Rol], required=True),
-            "motivo": st.column_config.TextColumn("Por qué se detectó ese rol", width="large"),
-        },
-        # Con otro archivo la clave cambia, y las correcciones del anterior no se aplican.
-        key=f"roles_{clave}",
-    )
-    cambiados = editados["rol"] != detectados["rol"]
-    if not cambiados.any():
-        return detectados
-    correcciones = dict(zip(editados.loc[cambiados, "columna"], editados.loc[cambiados, "rol"]))
-    asignados = {**leer_config_roles().get("asignados", {}), **correcciones}
+def _abrir(nombre: str, contenido: bytes) -> None:
+    """Abre un archivo, o deja un mensaje de error para mostrarlo."""
+    analisis = Analisis(nombre)
     try:
-        return detectar_roles(datos, {"asignados": asignados})
-    except ErrorRoles as e:
-        st.error(f"{e} Mientras no lo corrijas, se usan los roles detectados.")
-        return detectados
-
-
-def _pestana_calidad(calidad: ResultadoCalidad) -> None:
-    r = calidad.resumen
-    _metricas({
-        "Celdas sin dato": f"{_numero(r['celdas_nulas'])} ({r['porcentaje_nulos']:g} %)",
-        "Filas duplicadas": _numero(r["filas_duplicadas"]),
-        "Avisos": _numero(len(calidad.problemas)),
-    })
-    st.caption("Describe los datos ya limpios: muestra lo que queda por revisar.")
-    st.subheader("Qué conviene revisar")
-    _tabla(calidad.problemas.assign(gravedad=calidad.problemas["gravedad"].map(ICONOS_GRAVEDAD)),
-           "No se encontró ningún problema.")
-    st.subheader("Columnas")
-    _tabla(calidad.columnas, "No hay columnas.")
-
-
-def _pestana_estadisticas(estadistica: ResultadoEstadistica) -> None:
-    st.subheader("Columnas numéricas")
-    _tabla(estadistica.numericas, "No hay columnas numéricas.")
-    st.subheader("Columnas categóricas")
-    _tabla(estadistica.categoricas, "No hay columnas categóricas.")
-    if estadistica.frecuencias:
-        columna = st.selectbox("Ver las frecuencias de", list(estadistica.frecuencias))
-        _tabla(estadistica.frecuencias[columna], "La columna no tiene datos.")
-    st.subheader("Fechas")
-    _tabla(estadistica.fechas, "No hay columnas de fecha.")
-
-
-def _pestana_graficos(datos: pd.DataFrame, roles: pd.DataFrame, estadistica: ResultadoEstadistica) -> None:
-    rol_de = {f.columna: f.rol for f in roles.itertuples() if f.rol in ROLES_GRAFICABLES}
-    if not rol_de:
-        st.info("Ninguna columna tiene un rol que se pueda graficar.")
-        return
-    oscuro = st.context.theme.type == "dark"
-    recortar = st.toggle(
-        "Dejar fuera los valores atípicos", value=True,
-        help="Un valor extremo, como una edad de 999, aplasta el resto del gráfico. Los datos no se modifican.",
-    )
-
-    st.subheader("Una columna")
-    columna = st.selectbox("Columna", list(rol_de))
-    try:
-        _grafico(graficar_columna(datos[columna], rol_de[columna], recortar=recortar, oscuro=oscuro))
-    except ErrorGraficos as e:
-        st.info(str(e))
-
-    st.subheader("Relación entre columnas numéricas")
-    numericas = [col for col, rol in rol_de.items() if rol in (Rol.CONTINUA, Rol.DISCRETA)]
-    if len(numericas) < 2:
-        st.info("Se necesitan al menos dos columnas numéricas.")
-        return
-    _grafico(mapa_correlaciones(estadistica.correlaciones, oscuro))
-    st.caption("Que dos columnas estén relacionadas no significa que una sea la causa de la otra. "
-               "Los valores atípicos sí se incluyen en este cálculo.")
-    izquierda, derecha = st.columns(2)
-    x = izquierda.selectbox("Eje horizontal", numericas)
-    y = derecha.selectbox("Eje vertical", [c for c in numericas if c != x])
-    try:
-        _grafico(dispersion(datos[x], datos[y], recortar=recortar, oscuro=oscuro))
-    except ErrorGraficos as e:
-        st.info(str(e))
-
-
-# ==========================================================================
-# Página
-# ==========================================================================
-
-def main() -> None:
-    st.set_page_config(page_title="Data Explorer", page_icon="📊", layout="wide")
-    st.title("Data Explorer")
-    st.write("Sube un conjunto de datos y obtén un diagnóstico inicial, sin programar.")
-
-    config = leer_config_carga()
-    extensiones = config["extensiones_csv"] + config["extensiones_excel"]
-    archivo = st.file_uploader(
-        f"Archivo de datos ({', '.join(extensiones)})", type=extensiones, max_upload_size=config["tamano_max_mb"])
-    if archivo is None:
-        return
-
-    contenido, hoja = archivo.getvalue(), 0
-    try:
-        if Path(archivo.name).suffix.lower() in config["extensiones_excel"]:
-            hojas = listar_hojas(contenido)
-            if len(hojas) > 1:
-                hoja = st.selectbox("Hoja", hojas)
-        original = _cargar(contenido, archivo.name, hoja)
-        resultado = _limpiar(original)
+        if Path(nombre).suffix.lower() in CONFIG_CARGA["extensiones_excel"]:
+            analisis.hojas = listar_hojas(contenido)
+            analisis.hoja = analisis.hojas[0]
+        if len(analisis.hojas) > 1:
+            analisis.contenido = contenido
+        _abrir_hoja(analisis, contenido, analisis.hoja)
     except (ErrorCarga, ErrorLimpieza) as e:
-        st.error(str(e))
-        return
-
-    datos = resultado.datos
-    pestanas = st.tabs(["Datos", "Limpieza", "Variables", "Calidad", "Estadísticas", "Gráficos"])
-    with pestanas[0]:
-        _pestana_datos(datos, archivo.name)
-    with pestanas[1]:
-        _pestana_limpieza(original, resultado)
-    with pestanas[2]:
-        roles = _pestana_variables(datos, f"{archivo.file_id}_{hoja}")
-    estadistica = describir(datos, roles)
-    with pestanas[3]:
-        _pestana_calidad(evaluar_calidad(datos, roles))
-    with pestanas[4]:
-        _pestana_estadisticas(estadistica)
-    with pestanas[5]:
-        _pestana_graficos(datos, roles, estadistica)
+        flash(str(e))
+        # Si el libro tiene más hojas, el usuario puede probar con otra.
+        if len(analisis.hojas) < 2:
+            return
+    _guardar(analisis)
 
 
-main()
+@app.get("/")
+def inicio():
+    return redirect(url_for("cargar"))
+
+
+@app.get("/cargar")
+def cargar():
+    analisis = _analisis_actual()
+    if analisis is None:
+        extensiones = CONFIG_CARGA["extensiones_csv"] + CONFIG_CARGA["extensiones_excel"]
+        return render_template("cargar.html", extensiones=extensiones, maximo=CONFIG_CARGA["tamano_max_mb"],
+                               hay_ejemplo=EJEMPLO.is_file())
+    if analisis.limpieza is None:
+        return render_template("archivo.html", analisis=analisis)
+    datos, roles = analisis.datos, analisis.roles()
+    return render_template(
+        "archivo.html", analisis=analisis, datos=datos, estructura=vistas.estructura(datos, roles),
+        opciones_rol=[r.value for r in Rol], muestra=datos.head(CONFIG["filas_muestra"]),
+        resumen=vistas.resumen_archivo(datos, roles))
+
+
+@app.post("/subir")
+def subir():
+    archivo = request.files.get("archivo")
+    if archivo is None or not archivo.filename:
+        flash("Elige un archivo.")
+    else:
+        _abrir(archivo.filename, archivo.read())
+    return redirect(url_for("cargar"))
+
+
+@app.post("/ejemplo")
+def ejemplo():
+    _abrir(EJEMPLO.name, EJEMPLO.read_bytes())
+    return redirect(url_for("cargar"))
+
+
+@app.post("/cerrar")
+def cerrar():
+    with _candado:
+        ANALISIS.pop(session.get("id"), None)
+    session.clear()
+    return redirect(url_for("cargar"))
+
+
+@app.post("/hoja")
+def cambiar_hoja():
+    anterior, hoja = _analisis_actual(), request.form.get("hoja")
+    if anterior and hoja in anterior.hojas:
+        # Uno nuevo: los roles y gráficos elegidos eran de la hoja anterior.
+        nuevo = Analisis(anterior.nombre, anterior.hojas, contenido=anterior.contenido)
+        try:
+            _abrir_hoja(nuevo, anterior.contenido, hoja)
+            _guardar(nuevo)
+        except (ErrorCarga, ErrorLimpieza) as e:
+            flash(str(e))
+    return redirect(url_for("cargar"))
+
+
+@app.post("/rol")
+@con_datos
+def corregir_rol():
+    """Guarda el rol elegido para una columna, si es posible con sus datos."""
+    datos, i = g.analisis.datos, request.form.get("columna", type=int)
+    if i is None or not 0 <= i < datos.shape[1]:
+        return redirect(url_for("cargar"))
+    columna, rol = datos.columns[i], request.form.get("rol")
+    try:
+        detectar_roles(datos[[columna]], {"asignados": {columna: rol}})
+        g.analisis.roles_usuario[columna] = rol
+    except ErrorRoles as e:
+        flash(str(e))
+        return redirect(url_for("cargar"))
+    # El ancla devuelve al usuario a la fila que estaba editando.
+    return redirect(url_for("cargar", _anchor=f"columna-{i}"))
+
+
+@app.get("/datos-limpios")
+@con_datos
+def descargar_datos():
+    # Con BOM ("utf-8-sig"), Excel reconoce las tildes.
+    contenido = g.analisis.datos.to_csv(index=False).encode("utf-8-sig")
+    return send_file(io.BytesIO(contenido), mimetype="text/csv", as_attachment=True,
+                     download_name=f"{Path(g.analisis.nombre).stem}_limpio.csv")
+
+
+# ==========================================================================
+# 2. Diagnóstico
+# ==========================================================================
+
+@app.get("/diagnostico")
+@con_datos
+def diagnostico():
+    calidad, limpieza = evaluar_calidad(g.analisis.datos, g.analisis.roles()), g.analisis.limpieza
+    return render_template(
+        "diagnostico.html", indicadores=vistas.indicadores(calidad), detalle=vistas.detalle_por_columna(calidad),
+        limpieza=limpieza, max_filas=CONFIG["max_filas_registro"])
+
+
+# ==========================================================================
+# 3. Gráficos
+# ==========================================================================
+
+def _ajustar_seleccion(analisis: Analisis, roles: pd.DataFrame) -> list[str]:
+    """Corrige lo elegido si ya no es posible y devuelve los tipos compatibles."""
+    a, numericas = analisis, vistas.columnas_con_rol(roles, vistas.NUMERICOS)
+    if a.x not in roles["columna"].tolist():
+        # Empieza por una columna que se pueda graficar, no por el identificador.
+        graficables = numericas + vistas.columnas_con_rol(roles, ROLES_GRAFICABLES)
+        a.x = graficables[0] if graficables else roles["columna"].iloc[0]
+    if a.y == a.x or a.y not in numericas:
+        a.y = None
+    compatibles = vistas.tipos_compatibles(roles, a.x, a.y)
+    if a.tipo not in compatibles:
+        a.tipo = compatibles[0] if compatibles else None
+    # Un cambio de rol puede invalidar el gráfico que se estaba viendo.
+    if a.generado and a.generado[0] not in vistas.tipos_compatibles(roles, *a.generado[1:3]):
+        a.generado = None
+    if a.generado is None and a.tipo:
+        a.generado = (a.tipo, a.x, a.y, a.recortar)
+    return compatibles
+
+
+def _figura_json(figura) -> Markup:
+    # Sin ningún "<", un dato como "</script>" no puede cerrar la etiqueta que lo contiene.
+    return Markup(figura.to_json().replace("<", "\\u003c"))
+
+
+@app.get("/graficos")
+@con_datos
+def graficos():
+    a, roles = g.analisis, g.analisis.roles()
+    compatibles = _ajustar_seleccion(a, roles)
+    figura, error, medidas = None, "", {}
+    if a.generado:
+        medidas = vistas.estadisticos(a.datos, roles, a.generado[1])
+        try:
+            figura = _figura_json(vistas.dibujar(a.datos, roles, *a.generado))
+        except ErrorGraficos as e:
+            error = str(e)
+    return render_template(
+        "graficos.html", analisis=a, catalogo=vistas.CATALOGO, compatibles=compatibles,
+        columnas=roles["columna"].tolist(),
+        numericas=[c for c in vistas.columnas_con_rol(roles, vistas.NUMERICOS) if c != a.x],
+        figura=figura, error=error, medidas=medidas, validacion=vistas.validacion(roles, a.x, a.y),
+        motivo=roles.loc[roles["columna"] == a.x, "motivo"].iloc[0],
+        sin_generar=a.tipo and a.generado != (a.tipo, a.x, a.y, a.recortar))
+
+
+@app.post("/graficos")
+@con_datos
+def elegir_grafico():
+    """Llega al cambiar una variable (actualiza el catálogo) o al pulsar "Generar gráfico"."""
+    a, formulario = g.analisis, request.form
+    a.x, a.y, a.tipo = formulario.get("x"), formulario.get("y") or None, formulario.get("tipo")
+    a.recortar = "recortar" in formulario
+    _ajustar_seleccion(a, a.roles())
+    if "generar" in formulario and a.tipo:
+        a.generado = (a.tipo, a.x, a.y, a.recortar)
+    return redirect(url_for("graficos"))
+
+
+@app.get("/plotly.js")
+def plotly_js():
+    """Librería que dibuja los gráficos. Viene con plotly: no hace falta internet."""
+    return send_from_directory(Path(plotly.__file__).parent / "package_data", "plotly.min.js", max_age=86400)
+
+
+# ==========================================================================
+# 4. Estadísticas
+# ==========================================================================
+
+@app.get("/estadisticas")
+@con_datos
+def estadisticas():
+    a = g.analisis
+    estadistica = describir(a.datos, a.roles())
+    categoricas = list(estadistica.frecuencias)
+    a.categorica = request.args.get("variable", a.categorica)
+    if a.categorica not in categoricas:
+        a.categorica = categoricas[0] if categoricas else None
+    frecuencias = None
+    if a.categorica:
+        frecuencias = vistas.tabla_frecuencias(estadistica.frecuencias[a.categorica], CONFIG["max_categorias"])
+    return render_template(
+        "estadisticas.html", numericas=vistas.tabla_numericas(estadistica, len(a.datos)), categoricas=categoricas,
+        elegida=a.categorica, frecuencias=frecuencias, correlaciones=estadistica.correlaciones,
+        otras=vistas.otras_medidas(estadistica))
+
+
+# ==========================================================================
+# 5. Reporte
+# ==========================================================================
+
+@app.get("/reporte")
+@con_datos
+def reporte():
+    """PENDIENTE: solo el diseño. La lógica irá en src/reportes.py."""
+    return render_template("reporte.html")
+
+
+if __name__ == "__main__":
+    print(f"Data Explorer: abre http://localhost:{CONFIG['puerto']} en el navegador")
+    # Solo acepta conexiones de este equipo.
+    app.run(host="127.0.0.1", port=CONFIG["puerto"])

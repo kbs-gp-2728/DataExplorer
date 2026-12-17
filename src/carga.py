@@ -5,7 +5,7 @@ Módulo de carga de archivos CSV y Excel (.xlsx) a un DataFrame de pandas.
 
 Proceso:
 1. cargar_archivo() recibe el archivo: una ruta, bytes o un objeto con read()
-   (como el UploadedFile de Streamlit).
+   (como un archivo abierto).
 2. _obtener_bytes_y_nombre() lo convierte siempre a (bytes, nombre), para que
    el resto del código trabaje con una sola forma de entrada.
 3. validar_extension() decide si es CSV o Excel según la extensión.
@@ -78,8 +78,7 @@ def _obtener_bytes_y_nombre(archivo, nombre: str | None) -> tuple[bytes, str]:
         nombre = nombre or getattr(archivo, "name", None)
         if not nombre:
             raise ErrorCarga("Falta el nombre del archivo para identificar su formato.")
-        # Vuelve al inicio: si el archivo ya se leyó antes (Streamlit lo hace al
-        # mostrarlo), read() devolvería vacío y parecería un archivo sin datos.
+        # Vuelve al inicio: si el archivo ya se leyó antes, read() devolvería vacío y parecería un archivo sin datos.
         if hasattr(archivo, "seek"):
             archivo.seek(0)
         return archivo.read(), str(nombre)
@@ -278,7 +277,7 @@ def cargar_archivo(
 ) -> pd.DataFrame:
     """Carga un CSV o un Excel .xlsx y devuelve un DataFrame.
 
-    archivo: ruta, bytes u objeto con read() (p. ej. UploadedFile de Streamlit).
+    archivo: ruta, bytes u objeto con read() (p. ej. un archivo abierto).
     nombre: nombre del archivo; obligatorio si archivo son bytes sin nombre.
     hoja: hoja a leer en Excel (índice o nombre). Por defecto, la primera.
     config: sección [carga]; si es None se lee de config.toml.

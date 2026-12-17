@@ -128,7 +128,7 @@ def test_cargar_csv_extension_mayusculas(tmp_path):
 
 def test_cargar_desde_objeto_archivo():
     buffer = io.BytesIO(b"a;b\n1;2\n")
-    # Imita el UploadedFile de Streamlit, que tiene .name y .read().
+    # Imita un archivo abierto, que tiene .name y .read().
     buffer.name = "subido.csv"
     # Deja el puntero al final para comprobar que cargar_archivo hace seek(0).
     buffer.read()

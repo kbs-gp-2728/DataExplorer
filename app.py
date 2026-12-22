@@ -21,7 +21,7 @@ terminan en una redirección: así, recargar la página no las repite.
 
 Lo que el prototipo muestra pero aún no tiene módulo en src/ está desactivado y
 marcado con PENDIENTE: las correcciones, los gráficos de caja y de barras
-agrupadas, el p-valor, las advertencias de cálculo y el reporte.
+agrupadas, el p-valor y las advertencias de cálculo.
 """
 
 from __future__ import annotations
@@ -36,8 +36,9 @@ from threading import Lock
 
 import pandas as pd
 import plotly
-from flask import Flask, flash, g, redirect, render_template, request, send_file, send_from_directory, session, url_for
-from markupsafe import Markup
+from flask import (Flask, Response, flash, g, redirect, render_template, request, send_file, send_from_directory,
+                   session, url_for)
+from markupsafe import Markup, escape
 
 from src import vistas
 from src.calidad import evaluar_calidad
@@ -45,6 +46,7 @@ from src.carga import ErrorCarga, cargar_archivo, leer_config_carga, listar_hoja
 from src.estadistica import describir
 from src.graficos import ROLES_GRAFICABLES, ErrorGraficos
 from src.limpieza import ErrorLimpieza, ResultadoLimpieza, limpiar
+from src.reportes import FORMATOS, SECCIONES, ErrorReportes, Grafico, generar_html, generar_reporte, leer_config_reportes
 from src.roles import ErrorRoles, Rol, detectar_roles, leer_config_roles
 
 EJEMPLO = Path(__file__).parent / "datasets" / "estudiantes_sucio.csv"
@@ -52,6 +54,7 @@ PANTALLAS = {"cargar": "Cargar", "diagnostico": "Diagnóstico", "graficos": "Gr�
              "estadisticas": "Estadísticas", "reporte": "Reporte"}
 CONFIG = vistas.leer_config_interfaz()
 CONFIG_CARGA = leer_config_carga()
+CONFIG_REPORTES = leer_config_reportes()
 # El formulario pesa algo más que el archivo que lleva dentro. El límite exacto lo aplica carga.py.
 MAX_PETICION = (CONFIG_CARGA["tamano_max_mb"] + 1) * 1024 * 1024
 
@@ -88,6 +91,8 @@ class Analisis:
     recortar: bool = True
     generado: tuple | None = None
     categorica: str | None = None
+    # Gráficos que el usuario agregó al reporte, con la misma forma que "generado".
+    para_reporte: list[tuple] = field(default_factory=list)
 
     @property
     def datos(self) -> pd.DataFrame:
@@ -330,7 +335,8 @@ def graficos():
         numericas=[c for c in vistas.columnas_con_rol(roles, vistas.NUMERICOS) if c != a.x],
         figura=figura, error=error, medidas=medidas, validacion=vistas.validacion(roles, a.x, a.y),
         motivo=roles.loc[roles["columna"] == a.x, "motivo"].iloc[0],
-        sin_generar=a.tipo and a.generado != (a.tipo, a.x, a.y, a.recortar))
+        sin_generar=a.tipo and a.generado != (a.tipo, a.x, a.y, a.recortar),
+        en_reporte=a.generado in a.para_reporte, max_graficos=CONFIG_REPORTES["max_graficos"])
 
 
 @app.post("/graficos")
@@ -343,6 +349,15 @@ def elegir_grafico():
     _ajustar_seleccion(a, a.roles())
     if "generar" in formulario and a.tipo:
         a.generado = (a.tipo, a.x, a.y, a.recortar)
+    return redirect(url_for("graficos"))
+
+
+@app.post("/graficos/agregar")
+@con_datos
+def agregar_al_reporte():
+    a = g.analisis
+    if a.generado and a.generado not in a.para_reporte and len(a.para_reporte) < CONFIG_REPORTES["max_graficos"]:
+        a.para_reporte.append(a.generado)
     return redirect(url_for("graficos"))
 
 
@@ -378,11 +393,74 @@ def estadisticas():
 # 5. Reporte
 # ==========================================================================
 
+def _titulo_grafico(tipo: str, x: str, y: str | None) -> str:
+    return f"{tipo}: {x}" + (f" y {y}" if y else "")
+
+
+def _graficos_del_reporte(a: Analisis, roles: pd.DataFrame) -> list[Grafico]:
+    """Dibuja los gráficos agregados. Se omite el que ya no es posible (por un cambio de rol)."""
+    graficos = []
+    for tipo, x, y, recortar in a.para_reporte:
+        if tipo not in vistas.tipos_compatibles(roles, x, y):
+            continue
+        try:
+            graficos.append(Grafico(_titulo_grafico(tipo, x, y), vistas.dibujar(a.datos, roles, tipo, x, y, recortar)))
+        except ErrorGraficos:
+            continue
+    return graficos
+
+
+def _eleccion_reporte() -> tuple[list[str], str]:
+    """Secciones y formato elegidos en el formulario; la primera vez, todas las secciones y HTML."""
+    if "formato" not in request.args:
+        return list(SECCIONES), "html"
+    return request.args.getlist("seccion"), request.args["formato"]
+
+
 @app.get("/reporte")
 @con_datos
 def reporte():
-    """PENDIENTE: solo el diseño. La lógica irá en src/reportes.py."""
-    return render_template("reporte.html")
+    secciones, formato = _eleccion_reporte()
+    return render_template(
+        "reporte.html", secciones=SECCIONES, elegidas=secciones, formatos=FORMATOS, formato=formato,
+        graficos=[_titulo_grafico(*grafico[:3]) for grafico in g.analisis.para_reporte])
+
+
+@app.get("/reporte/vista")
+@con_datos
+def vista_reporte():
+    """El reporte en HTML, dentro de la vista previa. La librería de gráficos se pide aparte."""
+    a, roles = g.analisis, g.analisis.roles()
+    secciones, _ = _eleccion_reporte()
+    try:
+        pagina = generar_html(a.nombre, a.limpieza, roles, secciones, _graficos_del_reporte(a, roles),
+                              plotly_js=url_for("plotly_js"))
+    except ErrorReportes as e:
+        pagina = f'<p style="font-family: sans-serif">{escape(str(e))}</p>'
+    return Response(pagina, mimetype="text/html")
+
+
+@app.get("/reporte/descargar")
+@con_datos
+def descargar_reporte():
+    a, roles = g.analisis, g.analisis.roles()
+    secciones, formato = _eleccion_reporte()
+    try:
+        archivo = generar_reporte(a.nombre, a.limpieza, roles, secciones, formato, _graficos_del_reporte(a, roles))
+    except ErrorReportes as e:
+        flash(str(e))
+        return redirect(url_for("reporte", seccion=secciones, formato=formato))
+    return send_file(io.BytesIO(archivo.contenido), mimetype=archivo.tipo_mime, as_attachment=True,
+                     download_name=archivo.nombre_archivo)
+
+
+@app.post("/reporte/quitar")
+@con_datos
+def quitar_del_reporte():
+    i = request.form.get("grafico", type=int)
+    if i is not None and 0 <= i < len(g.analisis.para_reporte):
+        g.analisis.para_reporte.pop(i)
+    return redirect(url_for("reporte"))
 
 
 if __name__ == "__main__":

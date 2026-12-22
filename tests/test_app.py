@@ -224,11 +224,63 @@ def test_datos_sin_columnas_graficables(cliente):
 
 def test_lo_pendiente_esta_desactivado(cliente):
     subir(cliente, "datos.csv", ejemplo())
-    for ruta, textos in {"/diagnostico": ["Eliminar duplicados", "Imputar faltantes", "Convertir tipo"],
-                         "/graficos": ["Agregar al reporte"], "/reporte": ["Descargar reporte"]}.items():
-        pagina = ver(cliente, ruta)
-        assert all(re.search(rf"<button[^>]* disabled>{t}</button>", pagina) for t in textos)
+    pagina = ver(cliente, "/diagnostico")
+    for texto in ["Eliminar duplicados", "Imputar faltantes", "Convertir tipo"]:
+        assert re.search(rf"<button[^>]* disabled>{texto}</button>", pagina)
     assert all("disabled" in tarjeta(ver(cliente, "/graficos"), t) for t in ["Caja", "Barras agrupadas"])
+
+
+# ---------------------------------------------------------------- reporte
+
+def test_reporte_muestra_todas_las_secciones_y_la_vista_previa(cliente):
+    subir(cliente, "datos.csv", ejemplo())
+    pagina = ver(cliente, "/reporte")
+    assert pagina.count('name="seccion"') == 4 and pagina.count("checked") == 5
+    assert 'sandbox="allow-scripts"' in pagina
+    vista = ver(cliente, "/reporte/vista?seccion=calidad&formato=html")
+    assert "Resumen de calidad" in vista and "Estadísticas descriptivas" not in vista
+
+
+@pytest.mark.parametrize("formato, inicio", [("html", b"<!doctype html>"), ("xlsx", b"PK")])
+def test_descargar_reporte(cliente, formato, inicio):
+    subir(cliente, "año 1.csv", ejemplo())
+    respuesta = cliente.get(f"/reporte/descargar?seccion=calidad&seccion=limitaciones&formato={formato}")
+    assert respuesta.status_code == 200 and respuesta.data.startswith(inicio)
+    assert f"_reporte.{formato}" in respuesta.headers["Content-Disposition"]
+
+
+def test_reporte_sin_secciones_no_se_descarga(cliente):
+    subir(cliente, "datos.csv", ejemplo())
+    respuesta = cliente.get("/reporte/descargar?formato=html", follow_redirects=True)
+    assert "Elige al menos una sección" in respuesta.get_data(as_text=True)
+    assert "Elige al menos una sección" in ver(cliente, "/reporte?formato=html")
+
+
+def test_seccion_desconocida_no_se_ejecuta_en_la_vista_previa(cliente):
+    subir(cliente, "datos.csv", ejemplo())
+    vista = ver(cliente, "/reporte/vista?seccion=<script>alert(1)</script>&formato=html")
+    assert "<script>alert" not in vista and "no válida" in vista
+
+
+def test_agregar_y_quitar_graficos_del_reporte(cliente):
+    subir(cliente, "datos.csv", ejemplo())
+    enviar(cliente, "/graficos", x="grupo", tipo="Barras", generar="si")
+    pagina = enviar(cliente, "/graficos/agregar")
+    assert re.search(r"<button[^>]* disabled>Agregado al reporte</button>", pagina)
+    enviar(cliente, "/graficos/agregar")  # el mismo gráfico no se agrega dos veces
+    assert web.ANALISIS[next(iter(web.ANALISIS))].para_reporte == [("Barras", "grupo", None, False)]
+    assert "Barras: grupo" in ver(cliente, "/reporte")
+    assert "<h3>Barras: grupo</h3>" in ver(cliente, "/reporte/vista?seccion=graficos&formato=html")
+    assert "Ninguno." in enviar(cliente, "/reporte/quitar", grafico=0)
+
+
+def test_grafico_que_ya_no_es_posible_se_omite(cliente):
+    subir(cliente, "datos.csv", ejemplo())
+    enviar(cliente, "/graficos", x="nota", tipo="Histograma", generar="si")
+    enviar(cliente, "/graficos/agregar")
+    enviar(cliente, "/rol", columna=0, rol="categórica")
+    vista = ver(cliente, "/reporte/vista?seccion=graficos&formato=html")
+    assert "No se agregó ningún gráfico" in vista
 
 
 # ---------------------------------------------------------------- vistas

@@ -1,31 +1,56 @@
-{# Pantalla 5. PENDIENTE: solo el diseño. La lógica irá en src/reportes.py. #}
+{# Pantalla 5: secciones, formato y vista previa del reporte (src/reportes.py). #}
 {% extends "base.html" %}
+{% from "macros.html" import mensajes %}
 {% block titulo %}Reporte{% endblock %}
 
 {% block contenido %}
 <h1>Reporte exportable</h1>
+{{ mensajes() }}
 <div class="columnas pantalla-reporte">
-  <form class="tarjeta">
-    {# "disabled" en el fieldset desactiva todo lo que contiene. #}
-    <fieldset disabled>
-      <legend>Secciones a incluir</legend>
-      {% for texto in ["Resumen de calidad (incluye advertencias)", "Estadísticas descriptivas",
-                       "Gráficos agregados al reporte", "Documentación de limitaciones"] %}
-        <label><input type="checkbox">{{ texto }}</label>
-      {% endfor %}
-    </fieldset>
-    <fieldset disabled>
-      <legend>Formato de salida</legend>
-      {% for texto in ["Excel (.xlsx)", "PDF", "HTML"] %}
-        <label><input type="radio" name="formato">{{ texto }}</label>
-      {% endfor %}
-    </fieldset>
-    <button class="boton fuerte" title="{{ PENDIENTE }}" disabled>Descargar reporte</button>
-  </form>
+  <div>
+    {# Cambiar una opción recarga la página con la vista previa actualizada. #}
+    <form class="tarjeta" action="{{ url_for('reporte') }}" method="get">
+      <fieldset>
+        <legend>Secciones a incluir</legend>
+        {% for clave, texto in secciones.items() %}
+          <label><input type="checkbox" name="seccion" value="{{ clave }}" data-autoenviar{% if clave in elegidas %} checked{% endif %}>{{ texto }}</label>
+        {% endfor %}
+      </fieldset>
+      <fieldset>
+        <legend>Formato de salida</legend>
+        {% for clave, texto in formatos.items() %}
+          <label><input type="radio" name="formato" value="{{ clave }}" data-autoenviar{% if clave == formato %} checked{% endif %}>{{ texto }}</label>
+        {% endfor %}
+      </fieldset>
+      <button class="boton fuerte" formaction="{{ url_for('descargar_reporte') }}"{% if not elegidas %} disabled{% endif %}>Descargar reporte</button>
+      <p class="nota">Para obtener un PDF, descarga el HTML, ábrelo y usa «Imprimir» → «Guardar como PDF».</p>
+    </form>
 
-  <section class="tarjeta alta centrado">
+    <section class="tarjeta graficos-reporte">
+      <h2>Gráficos agregados</h2>
+      {% for titulo in graficos %}
+        <form action="{{ url_for('quitar_del_reporte') }}" method="post">
+          <span>{{ titulo }}</span>
+          <button class="boton" name="grafico" value="{{ loop.index0 }}">Quitar</button>
+        </form>
+      {% else %}
+        <p class="detalle">Ninguno. En <a href="{{ url_for('graficos') }}">Gráficos</a>, pulsa «Agregar al reporte».</p>
+      {% endfor %}
+      {% if graficos and formato == "xlsx" %}
+        <p class="detalle">Excel no puede mostrar estos gráficos: solo se incluyen en el HTML.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="tarjeta alta">
     <h2>Vista previa</h2>
-    <p class="detalle">{{ PENDIENTE }}</p>
+    {% if elegidas %}
+      {# sandbox: el reporte se muestra aislado de la aplicación. #}
+      <iframe class="vista-previa" title="Vista previa del reporte" sandbox="allow-scripts"
+              src="{{ url_for('vista_reporte', seccion=elegidas, formato=formato) }}"></iframe>
+    {% else %}
+      <p class="aviso">Elige al menos una sección.</p>
+    {% endif %}
     <p class="nota">El reporte incluye las advertencias de calidad, no solo los resultados.</p>
   </section>
 </div>

@@ -131,3 +131,12 @@ max_categorias = 10
 max_filas_registro = 200
 # Archivos abiertos a la vez en memoria. Al pasar el límite se olvida el más antiguo.
 max_sesiones = 5
+
+
+[reportes]
+# Título que encabeza el reporte.
+titulo = "Reporte de Data Explorer"
+# Categorías por variable en el reporte HTML; el de Excel las incluye todas.
+max_frecuencias = 10
+# Gráficos que se pueden agregar a un reporte.
+max_graficos = 10

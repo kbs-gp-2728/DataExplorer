@@ -71,8 +71,18 @@
         <p class="detalle">Si la asimetría es alta, la mediana describe mejor. Las medidas incluyen los valores atípicos,
           aunque no se dibujen.</p>
       {% endif %}
-      {# PENDIENTE: depende de src/reportes.py. #}
-      <button class="boton" title="{{ PENDIENTE }}" disabled>Agregar al reporte</button>
+      <form action="{{ url_for('agregar_al_reporte') }}" method="post">
+        {% if en_reporte %}
+          <button class="boton" disabled>Agregado al reporte</button>
+        {% elif analisis.para_reporte|length >= max_graficos %}
+          <button class="boton" title="El reporte admite hasta {{ max_graficos }} gráficos" disabled>Agregar al reporte</button>
+        {% else %}
+          <button class="boton"{% if sin_generar or not figura %} disabled{% endif %}>Agregar al reporte</button>
+        {% endif %}
+        {% if analisis.para_reporte %}
+          <a class="detalle" href="{{ url_for('reporte') }}">{{ analisis.para_reporte|length }} en el reporte</a>
+        {% endif %}
+      </form>
     </section>
   {% endif %}
 </div>
